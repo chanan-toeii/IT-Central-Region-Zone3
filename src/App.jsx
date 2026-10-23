@@ -281,6 +281,7 @@ export default function App() {
             {base && <span>ข้อมูลล่าสุด ณ วันที่ {fmtDate(base.date, true)}</span>}
           </div>
         </header>
+        <p className="disc">ข้อมูลรวบรวมจากการค้นหาด้วยตนเองและการแลกเปลี่ยนข้อมูลกับเพื่อน ๆ ไม่ใช่ข้อมูลทางการ อาจมีความคลาดเคลื่อน และไม่สามารถรับรองความถูกต้องได้ 100%</p>
         <div className="wrap">
           {isDemo && <div className="banner">โหมดตัวอย่าง: กำลังแสดงข้อมูลสมมติ ตั้งค่า <code>.env</code> (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY) เพื่อดูข้อมูลจริง</div>}
           {err && <div className="err">โหลดข้อมูลไม่สำเร็จ: {err}</div>}

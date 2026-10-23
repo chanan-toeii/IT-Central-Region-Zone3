@@ -663,6 +663,7 @@ th.num {
     grid-template-columns: 1fr;
   }
 }
+
 .rowc {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
@@ -813,6 +814,7 @@ th.num {
 }
 
 @media (max-width: 900px) {
+
   .rowc,
   .cg {
     grid-template-columns: 1fr;
@@ -832,4 +834,14 @@ th.num {
   .btns {
     grid-template-columns: 1fr;
   }
+}
+
+.disc {
+  margin: 0;
+  padding: 8px 22px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--mute);
+  background: #fbf3f5;
+  border-bottom: 1px solid #f3e1e7;
 }
