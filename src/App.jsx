@@ -266,7 +266,7 @@ export default function App() {
 
   const clear = () => setDraft({ type: '', q: '' });
   const search = <SearchPanel types={cur?.byType.map(([k]) => k) ?? []} draft={draft} setDraft={setDraft} clear={clear} />;
-  const listTitle = 'รายชื่อ อปท. ที่มีตำแหน่ง';
+  const listTitle = 'รายชื่อ อปท. ที่มีตำแหน่งนักคอมพิวเตอร์ (ยังไม่ระบุจำนวนตำแหน่งว่างและตำแหน่งที่มีผู้ครองอยู่ในปัจจุบัน)';
 
   return (
     <div className="app">
