@@ -1,311 +1,79 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
-import { isDemo, loadAll } from './data.js';
+import { Router } from 'express';
+import { HttpError, asyncHandler } from '../utils/httpError.js';
 
-const nf = new Intl.NumberFormat('th-TH');
-const pct = (a, b) => (b ? (a / b) * 100 : 0);
-const p1 = (a, b) => `${pct(a, b).toFixed(1)}%`;
-const fmtDate = (d, long) => (d ? new Date(d).toLocaleDateString('th-TH', long ? { day: 'numeric', month: 'long', year: 'numeric' } : { day: 'numeric', month: 'short', year: '2-digit' }) : '-');
-const nameKey = (rows) => Object.keys(rows[0] ?? {}).find((k) => /name$/.test(k));
-const byId = (rows, k) => new Map(rows.map((r) => [r[k], r]));
-const daysLeft = (d) => (d ? Math.ceil((new Date(d) - new Date().setHours(0, 0, 0, 0)) / 864e5) : null);
-const PAGE = 10;
-
-const IC = {
-  home: 'M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z', file: 'M6 2h9l5 5v15H6zM14 2v6h6',
-  search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-5-5', building: 'M4 21V9l8-6 8 6v12M9 21v-6h6v6M3 21h18',
-  check: 'M5 12l5 5L20 7', clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2', chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
-  users: 'M17 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM21 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
+const int = (v, name) => {
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 1) throw new HttpError(400, `${name} ไม่ถูกต้อง`, 'BAD_REQUEST');
+    return n;
 };
-const Ic = ({ n, s = 20 }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={IC[n]} /></svg>;
+const TYPES = ['revoked', 'waived']; // เพิกถอน, สละสิทธิ์
 
-function Stat({ tone, icon, label, n, unit, pc, sub }) {
-  return (
-    <div className={`stat t-${tone}`}>
-      <div className="sh"><span className="ico"><Ic n={icon} s={22} /></span><b>{label}</b>{pc != null && <em>{pc.toFixed(1)}%</em>}</div>
-      <div className="sn">{n == null ? '-' : nf.format(n)} <small>{unit}</small></div>
-      <div className="ss">{sub}</div>
-      {pc != null && <div className="pb"><i style={{ width: `${Math.min(pc, 100)}%` }} /></div>}
-    </div>
-  );
-}
+// ถ้าฐานข้อมูลยังไม่มีตาราง/view ของ migration 013 ให้บอกสาเหตุชัด ๆ แทนที่จะขึ้นแค่ "เกิดข้อผิดพลาด (500)"
+const dbErr = (e) => (['42P01', '42703'].includes(e?.code)
+    ? new HttpError(500, 'ฐานข้อมูลยังไม่พร้อม: ให้รัน migrations/013 rank exits.sql ใน Supabase SQL Editor (ต้องรัน 009-012 ก่อน) แล้วลองใหม่', 'MIGRATION_REQUIRED')
+    : e);
 
-function CallGauge({ cs }) {
-  const total = cs ? +cs.persons_total || 0 : null;
-  const used = cs ? Math.min(+cs.called_total || 0, total) : null; // ใช้ตำแหน่งแล้ว
-  const exited = cs ? Math.min(+cs.exited_total || 0, total - used) : null; // เพิกถอน + สละสิทธิ์
-  const revoked = cs ? +cs.revoked_total || 0 : 0, waived = cs ? +cs.waived_total || 0 : 0;
-  const called = cs ? used + exited : null; // เรียกไปแล้ว = ใช้ตำแหน่ง + เพิกถอน/สละสิทธิ์
-  const left = cs ? total - called : null;
-  const pa = total ? (used / total) * 100 : 0, pb = total ? (exited / total) * 100 : 0, p = pa + pb;
-  const pc = total ? Math.round(p) : 0;
-  const th = Math.PI * (1 - p / 100);
-  const kx = 100 + 80 * Math.cos(th), ky = 100 - 80 * Math.sin(th);
-  const fmt = (v) => (v == null ? '-' : nf.format(v));
-  const G = '#5c8a5a', R = '#d98aa3', T = '#d6c7a8', ARC = 'M20 100A80 80 0 0 1 180 100';
-  return (
-    <div className="card callc">
-      <div className="ctitle">
-        <span className="ico"><Ic n="users" s={24} /></span>
-        <div><h2>สรุปผลการเรียกใช้บัญชี</h2><p>ตำแหน่งนักวิชาการคอมพิวเตอร์</p></div>
-      </div>
-      <div className="cg">
-        <svg viewBox="0 0 200 122" className="gauge" role="img" aria-label={`เรียกไปแล้ว ${fmt(called)} จาก ${fmt(total)} คน`}>
-          <path d={ARC} pathLength="100" fill="none" stroke="#e3e7e2" strokeWidth="16" strokeLinecap="round" />
-          {pb > 0 && <path d={ARC} pathLength="100" fill="none" stroke={R} strokeWidth="16" strokeDasharray={`0 ${pa} ${pb} 200`} />}
-          {pa > 0 && <path d={ARC} pathLength="100" fill="none" stroke={G} strokeWidth="16" strokeLinecap="round" strokeDasharray={`${pa} 200`} />}
-          {p > 0 && <circle cx={kx} cy={ky} r="7" fill="#fff" stroke={pb > 0 ? R : G} strokeWidth="3" />}
-          <text x="100" y="86" textAnchor="middle" className="gn">{fmt(called)}</text>
-          <text x="100" y="101" textAnchor="middle" className="gu">คน</text>
-          <text x="100" y="114" textAnchor="middle" className="gs">จากทั้งหมด {fmt(total)} คน</text>
-          <text x="20" y="121" textAnchor="middle" className="gs">0</text>
-          <text x="180" y="121" textAnchor="middle" className="gs">{fmt(total)}</text>
-        </svg>
-        <div className="cside">
-          <div className="cs"><span><i className="dot" style={{ background: G }} />เรียกไปแล้ว</span><b style={{ color: '#3f6a3d' }}>{fmt(called)} <small>คน</small></b><em>({pc}%)</em>
-            <em>ใช้ตำแหน่ง {fmt(used)} · เพิกถอน/สละสิทธิ์ {fmt(exited)}</em></div>
-          <div className="cs"><span><i className="dot" style={{ background: T }} />คงเหลือ</span><b style={{ color: '#b08d4a' }}>{fmt(left)} <small>คน</small></b><em>({total ? 100 - pc : 0}%)</em></div>
-        </div>
-      </div>
-      <div className="leg2">
-        <span><i className="dot" style={{ background: G }} />ใช้ตำแหน่ง <b>{fmt(used)}</b> คน</span>
-        <span><i className="dot" style={{ background: R }} />เพิกถอน <b>{fmt(revoked)}</b> · สละสิทธิ์ <b>{fmt(waived)}</b> คน</span>
-        <span><i className="dot" style={{ background: T }} />คงเหลือ <b>{fmt(left)}</b> คน ({total ? 100 - pc : 0}%)</span>
-      </div>
-    </div>
-  );
-}
+// บันทึก "ลำดับที่ N ในรอบนี้ ถูกเพิกถอน/สละสิทธิ์" (ตาราง round_rank_exits ไม่เก็บชื่อบุคคล)
+export function createExitsRouter({ pool }) {
+    const r = Router();
 
-function RoundRequests({ rows }) {
-  const [rid, setRid] = useState('');
-  const rounds = useMemo(() => [...new Map(rows.map((r) => [r.exam_round_id, r])).values()], [rows]);
-  const list = rid ? rows.filter((r) => String(r.exam_round_id) === rid) : rows;
-  const groups = useMemo(() => {
-    const m = new Map();
-    for (const r of list) { const g = m.get(r.exam_round_id) ?? { head: r, items: [] }; g.items.push(r); m.set(r.exam_round_id, g); }
-    return [...m.values()];
-  }, [list]);
-  const sum = (k) => list.reduce((s, r) => s + (+r[k] || 0), 0);
-  const label = (r) => `รอบที่ ${r.round_no ?? '-'}${r.call_date ? ` · ${fmtDate(r.call_date)}` : ''}`;
-  return (
-    <div className="card">
-      <div className="ch">
-        <h2>อปท. ที่ขอใช้บัญชีในแต่ละรอบ</h2>
-        <select className="rsel" value={rid} onChange={(e) => setRid(e.target.value)}>
-          <option value="">ทุกรอบ</option>{rounds.map((r) => <option key={r.exam_round_id} value={r.exam_round_id}>{label(r)}</option>)}
-        </select>
-      </div>
-      <div className="scroll tall rq">
-        <table>
-          <thead><tr><th>อปท.</th><th className="num">ขอใช้ (อัตรา)</th><th className="num">เลือกแล้ว</th></tr></thead>
-          <tbody>
-            {groups.map((g) => (
-              <Fragment key={g.head.exam_round_id}>
-                <tr className="gh"><td colSpan={3}><b>{label(g.head)}</b>{g.head.batch_name && <span> · {g.head.batch_name}</span>}</td></tr>
-                {g.items.map((r) => <tr key={`${r.exam_round_id}-${r.local_gov_name}`}><td>{r.local_gov_name}</td><td className="num">{nf.format(r.requested_count)}</td><td className="num">{nf.format(r.picked_count)}</td></tr>)}
-              </Fragment>
-            ))}
-            {!list.length && <tr><td colSpan={3} className="empty">ยังไม่มีข้อมูล</td></tr>}
-          </tbody>
-        </table>
-      </div>
-      <div className="rtot">{nf.format(list.length)} รายการ · ขอใช้รวม <b>{nf.format(sum('requested_count'))}</b> อัตรา · เลือกแล้ว <b>{nf.format(sum('picked_count'))}</b></div>
-    </div>
-  );
-}
-
-function Pager({ page, pages, setPage, total }) {
-  return (
-    <div className="pager">
-      <span>{nf.format(total)} รายการ</span>
-      <button disabled={page <= 0} onClick={() => setPage(page - 1)}>ก่อนหน้า</button>
-      <span>{page + 1} / {Math.max(pages, 1)}</span>
-      <button disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>ถัดไป</button>
-    </div>
-  );
-}
-
-function LgList({ rows, title }) {
-  const [page, setPage] = useState(0);
-  const [all, setAll] = useState(false);
-  useEffect(() => setPage(0), [rows]);
-  const view = all ? rows : rows.slice(page * PAGE, page * PAGE + PAGE);
-  return (
-    <div className="card">
-      <div className="ch"><h2>{title}</h2><button className="link" onClick={() => setAll(!all)}>{all ? 'แบ่งหน้า' : 'ดูทั้งหมด →'}</button></div>
-      <div className={`scroll ${all ? 'tall' : ''}`}>
-        <table>
-          <thead><tr><th>ลำดับ</th><th>ชื่อ อปท.</th><th>ประเภท อปท.</th><th>อำเภอ</th><th>จังหวัด</th><th className="num">จำนวนตำแหน่ง</th><th className="num">ใช้แล้ว</th><th className="num">เหลือ</th><th>สถานะ</th></tr></thead>
-          <tbody>
-            {view.map((a, i) => (
-              <tr key={a.id}>
-                <td>{(all ? 0 : page * PAGE) + i + 1}</td><td><b>{a.lg}</b></td><td>{a.type}</td><td>{a.district ?? '-'}</td><td>{a.province ?? '-'}</td>
-                <td className="num">{nf.format(a.pool)}</td><td className="num">{nf.format(a.used)}</td><td className="num"><b>{nf.format(a.left)}</b></td>
-                <td><span className={`tag ${a.left > 0 ? 'ok' : ''}`}>{a.left > 0 ? 'มีตำแหน่งเหลือ' : 'เต็มแล้ว'}</span></td>
-              </tr>
-            ))}
-            {!view.length && <tr><td colSpan={9} className="empty">ไม่พบข้อมูล</td></tr>}
-          </tbody>
-        </table>
-      </div>
-      {!all && <Pager page={page} pages={Math.ceil(rows.length / PAGE)} setPage={setPage} total={rows.length} />}
-    </div>
-  );
-}
-
-function SearchPanel({ types, draft, setDraft, clear }) {
-  return (
-    <form className="card srch" onSubmit={(e) => e.preventDefault()}>
-      <h2><Ic n="search" s={20} /> ค้นหา / ดูรายละเอียด</h2>
-      <label>ประเภท อปท.
-        <select value={draft.type} onChange={(e) => setDraft({ ...draft, type: e.target.value })}>
-          <option value="">เลือกทั้งหมด</option>{types.map((t) => <option key={t}>{t}</option>)}
-        </select>
-      </label>
-      <label>ชื่อ อปท. / อำเภอ / จังหวัด
-        <input placeholder="ค้นหา อปท. / จังหวัด" value={draft.q} onChange={(e) => setDraft({ ...draft, q: e.target.value })} />
-      </label>
-      <div className="btns"><button type="button" onClick={clear}>ล้างข้อมูล</button></div>
-    </form>
-  );
-}
-
-function BatchTable({ rows }) {
-  const [q, setQ] = useState('');
-  const [st, setSt] = useState('');
-  const [page, setPage] = useState(0);
-  const statuses = useMemo(() => [...new Set(rows.map((r) => r.batch_status).filter(Boolean))], [rows]);
-  const list = useMemo(() => rows.filter((r) => (!st || r.batch_status === st) && (!q || [r.batch_code, r.batch_name, r.announcement_no, r.position].some((v) => String(v ?? '').toLowerCase().includes(q.toLowerCase())))), [rows, q, st]);
-  useEffect(() => setPage(0), [q, st]);
-  const view = list.slice(page * PAGE, page * PAGE + PAGE);
-  return (
-    <div className="card">
-      <div className="ch"><h2>ชุดบัญชีสอบ</h2></div>
-      <div className="tools">
-        <input placeholder="ค้นหารหัส / ชื่อ / ตำแหน่ง / เลขที่ประกาศ" value={q} onChange={(e) => setQ(e.target.value)} />
-        <select value={st} onChange={(e) => setSt(e.target.value)}><option value="">ทุกสถานะ</option>{statuses.map((s) => <option key={s}>{s}</option>)}</select>
-      </div>
-      <div className="scroll">
-        <table>
-          <thead><tr><th>รหัส</th><th>ชื่อชุดบัญชี</th><th>ตำแหน่ง</th><th>เลขที่ประกาศ</th><th>วันประกาศบัญชี</th><th>บัญชีมีอายุถึง</th><th className="num">เหลือ (วัน)</th><th>สถานะ</th></tr></thead>
-          <tbody>
-            {view.map((r) => {
-              const left = daysLeft(r.list_valid_until);
-              return (
-                <tr key={r.exam_batch_id}>
-                  <td>{r.batch_code}</td><td>{r.batch_name}</td><td>{r.position ?? '-'}</td><td>{r.announcement_no ?? '-'}</td>
-                  <td>{fmtDate(r.list_announcement_date)}</td><td>{fmtDate(r.list_valid_until)}</td>
-                  <td className="num">{left == null ? '-' : left < 0 ? 'หมดอายุ' : nf.format(left)}</td>
-                  <td><span className={`tag ${left == null ? '' : left < 0 ? 'bad' : left <= 60 ? 'warn' : 'ok'}`}>{r.batch_status ?? '-'}</span></td>
-                </tr>
-              );
-            })}
-            {!view.length && <tr><td colSpan={8} className="empty">ไม่พบข้อมูล</td></tr>}
-          </tbody>
-        </table>
-      </div>
-      <Pager page={page} pages={Math.ceil(list.length / PAGE)} setPage={setPage} total={list.length} />
-    </div>
-  );
-}
-
-const MENU = [['home', 'home', 'หน้าหลัก'], ['search', 'search', 'ค้นหา อปท.'], ['exam', 'file', 'บัญชีสอบ']];
-
-export default function App() {
-  const [raw, setRaw] = useState(null);
-  const [err, setErr] = useState('');
-  const [view, setView] = useState('home');
-  const [draft, setDraft] = useState({ type: '', q: '' });
-  useEffect(() => { loadAll().then(setRaw).catch((e) => setErr(e.message)); }, []);
-
-  const base = useMemo(() => {
-    if (!raw) return null;
-    const posName = nameKey(raw.positions), provName = nameKey(raw.provinces);
-    const positions = byId(raw.positions, 'position_id'), provinces = byId(raw.provinces, 'province_id');
-    const types = byId(raw.local_gov_types, 'local_gov_type_id'), lgs = byId(raw.local_governments, 'local_gov_id');
-    const posOf = (id) => (posName && positions.get(id)?.[posName]) ?? (id == null ? null : `ตำแหน่ง #${id}`);
-    const vac = raw.lg_positions.map((r) => {
-      const lg = lgs.get(r.local_gov_id);
-      return {
-        ...r, lgId: r.local_gov_id, lg: lg?.local_gov_name ?? `#${r.local_gov_id}`, type: types.get(lg?.local_gov_type_id)?.type_name ?? 'ไม่ระบุ',
-        district: lg?.district ?? null, province: provName ? provinces.get(lg?.province_id)?.[provName] ?? null : null, position: posOf(r.position_id) ?? 'ไม่ระบุ',
-      };
-    });
-    const batches = raw.exam_batches.map((b) => ({ ...b, position: posOf(b.position_id) })).sort((a, b) => String(b.list_valid_until ?? '').localeCompare(String(a.list_valid_until ?? '')));
-    const dates = raw.lg_positions.map((r) => r.published_at).filter(Boolean).sort();
-    return { vac, batches, totalLG: raw.local_governments.length, date: dates.at(-1) ?? new Date() };
-  }, [raw]);
-
-  const cur = useMemo(() => {
-    if (!base) return null;
-    const g = new Map();
-    for (const r of base.vac) {
-      const a = g.get(r.lgId) ?? { id: r.lgId, lg: r.lg, type: r.type, district: r.district, province: r.province, pool: 0, used: 0, left: 0 };
-      a.pool += +r.vacant_count || 0; // อัตราว่างที่ อปท. กรอกไว้
-      g.set(r.lgId, a);
+    async function audit(client, req, action, row, old = null) {
+        await client.query(
+            `insert into public.audit_logs (admin_user_id, action, table_name, record_id, old_data, new_data, ip_address, user_agent)
+       values ($1,$2,'round_rank_exits',$3,$4,$5,$6,$7)`,
+            [req.admin.id, action, String((row ?? old).round_rank_exit_id), old, row, req.ip ?? null, req.get('user-agent') ?? null]);
     }
-    // ใช้แล้ว = จำนวนที่ อปท. นี้ถูกเลือกจริง (round_picks รวมทุกรอบ) ไม่ใช้ occupied_count; เหลือ = อัตราว่าง − ใช้แล้ว
-    const pickedBy = raw.callSummary?.picked_by_lg ?? {};
-    for (const a of g.values()) { a.used = +pickedBy[a.id] || 0; a.left = Math.max(a.pool - a.used, 0); }
-    const lgs = [...g.values()].sort((a, b) => b.pool - a.pool);
-    const sum = (k) => lgs.reduce((s, a) => s + a[k], 0);
-    const group = (fn) => {
-      const m = new Map();
-      for (const a of lgs) { const k = fn(a); const t = m.get(k) ?? { n: 0, pool: 0, used: 0, left: 0 }; t.n++; t.pool += a.pool; t.used += a.used; t.left += a.left; m.set(k, t); }
-      return [...m].sort((x, y) => y[1].n - x[1].n);
-    };
-    const sm = raw.summary;
-    const requested = sm ? +sm.requested_total || 0 : null, picked = sm ? +sm.picked_total || 0 : null;
-    return { lgs, requested, picked, reqLeft: sm ? Math.max(requested - picked, 0) : null, pool: sum('pool'), used: sum('used'), left: sum('left'), byType: group((a) => a.type) };
-  }, [base, raw]);
 
-  const list = useMemo(() => {
-    if (!cur) return [];
-    const q = draft.q.trim().toLowerCase();
-    return cur.lgs.filter((a) => (!draft.type || a.type === draft.type) && (!q || [a.lg, a.district, a.province].some((v) => String(v ?? '').toLowerCase().includes(q))));
-  }, [cur, draft]);
+    // รายการในรอบนี้ พร้อมบอกว่าลำดับนี้เคยเลือก อปท. ไหนไว้ในชุดบัญชีเดียวกัน
+    r.get('/', asyncHandler(async (req, res) => {
+        const { rows } = await pool.query(
+            `select x.round_rank_exit_id, x.rank_no, x.exit_type, x.notes,
+              (select string_agg(distinct lg.local_gov_name, ', ')
+                 from public.round_picks p
+                 join public.exam_rounds pr on pr.exam_round_id = p.exam_round_id
+                 join public.local_governments lg on lg.local_gov_id = p.local_gov_id
+                where pr.exam_batch_id = er.exam_batch_id and p.rank_no = x.rank_no) as picked_lg_name
+         from public.round_rank_exits x join public.exam_rounds er on er.exam_round_id = x.exam_round_id
+        where x.exam_round_id = $1 order by x.rank_no`, [int(req.query.exam_round_id, 'รอบ')]).catch((e) => { throw dbErr(e); });
+        res.json(rows);
+    }));
 
-  const clear = () => setDraft({ type: '', q: '' });
-  const search = <SearchPanel types={cur?.byType.map(([k]) => k) ?? []} draft={draft} setDraft={setDraft} clear={clear} />;
-  const listTitle = 'รายชื่อ อปท. ที่มีตำแหน่งนักคอมพิวเตอร์ (ยังไม่ระบุจำนวนตำแหน่งว่างและตำแหน่งที่มีผู้ครองอยู่ในปัจจุบัน)';
+    // ลำดับเดิมในรอบเดิม = เปลี่ยนประเภท/หมายเหตุทับของเดิม
+    r.post('/', asyncHandler(async (req, res) => {
+        const b = req.body ?? {};
+        if (!TYPES.includes(b.exit_type)) throw new HttpError(400, 'ประเภทไม่ถูกต้อง (เพิกถอน/สละสิทธิ์)', 'BAD_REQUEST');
+        const vals = [int(b.exam_round_id, 'รอบ'), int(b.rank_no, 'ลำดับที่'), b.exit_type];
+        const notes = typeof b.notes === 'string' && b.notes.trim() ? b.notes.trim().slice(0, 500) : null;
+        const client = await pool.connect();
+        try {
+            await client.query('begin');
+            const old = (await client.query('select * from public.round_rank_exits where exam_round_id = $1 and rank_no = $2 for update', [vals[0], vals[1]])).rows[0] ?? null;
+            const row = (await client.query(
+                `insert into public.round_rank_exits (exam_round_id, rank_no, exit_type, notes) values ($1,$2,$3,$4)
+         on conflict (exam_round_id, rank_no)
+         do update set exit_type = excluded.exit_type, notes = excluded.notes, updated_at = now()
+         returning *`, [...vals, notes])).rows[0];
+            await audit(client, req, old ? 'UPDATE' : 'INSERT', row, old);
+            await client.query('commit');
+            res.status(201).json(row);
+        } catch (e) {
+            await client.query('rollback').catch(() => { });
+            if (e?.code === '23503') throw new HttpError(400, 'ไม่พบรอบที่เลือก', 'BAD_REQUEST');
+            throw dbErr(e);
+        } finally { client.release(); }
+    }));
 
-  return (
-    <div className="app">
-      <aside className="side">
-        <div className="brand"><Ic n="building" s={30} /></div>
-        <nav>{MENU.map(([k, i, t]) => <button key={k} className={view === k ? 'on' : ''} onClick={() => setView(k)}><Ic n={i} s={18} />{t}</button>)}</nav>
-      </aside>
-      <div className="mainc">
-        <header className="top">
-          <div><h1>Central Region - Zone 3 [Computer Technical Officer]</h1>{view === 'exam' && <p>บัญชีสอบและรอบเรียกใช้</p>}</div>
-          <div className="meta">
-            {base && <span>ข้อมูลล่าสุด ณ วันที่ {fmtDate(base.date, true)}</span>}
-          </div>
-        </header>
-        <p className="disc">ข้อมูลรวบรวมจากการค้นหาด้วยตนเองและการแลกเปลี่ยนข้อมูลกับเพื่อน ๆ ไม่ใช่ข้อมูลทางการ อาจมีความคลาดเคลื่อน และไม่สามารถรับรองความถูกต้องได้ 100%</p>
-        <div className="wrap">
-          {isDemo && <div className="banner">โหมดตัวอย่าง: กำลังแสดงข้อมูลสมมติ ตั้งค่า <code>.env</code> (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY) เพื่อดูข้อมูลจริง</div>}
-          {err && <div className="err">โหลดข้อมูลไม่สำเร็จ: {err}</div>}
-          {!cur && !err && <div className="loading">กำลังโหลดข้อมูล…</div>}
-          {cur && view === 'exam' && <BatchTable rows={base.batches} />}
-          {cur && view === 'search' && <><div className="row-s">{search}</div><LgList rows={list} title={listTitle} /></>}
-          {cur && view === 'home' && (
-            <>
-              <div className="stats">
-                <Stat tone="blue" icon="chart" label="อัตรากำลังรวมของนักคอมฯ ที่หามาได้" n={cur.pool} unit="อัตรา" sub={`อัตราว่างรวมของ ${nf.format(cur.lgs.length)} อปท. ที่กรอก`} />
-                <Stat tone="green" icon="file" label="อัตราที่ อปท. ขอใช้ (ทุกรอบ)" n={cur.requested} unit="อัตรา" pc={cur.requested == null ? null : pct(cur.requested, cur.pool)} sub={`คิดเป็น ${p1(cur.requested ?? 0, cur.pool)} ของอัตรากำลังรวม`} />
-                <Stat tone="red" icon="check" label="ถูกเลือกใช้ไปแล้ว" n={cur.picked} unit="อัตรา" pc={cur.picked == null ? null : pct(cur.picked, cur.requested)} sub={`คิดเป็น ${p1(cur.picked ?? 0, cur.requested)} ของอัตราที่ขอใช้`} />
-                <Stat tone="violet" icon="clock" label="อัตราคงเหลือ" n={cur.reqLeft} unit="อัตรา" pc={cur.reqLeft == null ? null : pct(cur.reqLeft, cur.requested)} sub="อัตราที่ขอใช้ − ถูกเลือกใช้ไปแล้ว" />
-              </div>
-              <div className="rowc">
-                <CallGauge cs={raw.callSummary} />
-                <RoundRequests rows={raw.callSummary?.rows ?? []} />
-              </div>
-              <div className="row-s">{search}</div>
-              <LgList rows={list} title={listTitle} />
-            </>
-          )}
-        </div>
-      </div>
-    </div>
-  );
+    r.delete('/:id', asyncHandler(async (req, res) => {
+        const client = await pool.connect();
+        try {
+            await client.query('begin');
+            const old = (await client.query('delete from public.round_rank_exits where round_rank_exit_id = $1 returning *', [int(req.params.id, 'รหัส')])).rows[0];
+            if (!old) throw new HttpError(404, 'ไม่พบข้อมูล', 'NOT_FOUND');
+            await audit(client, req, 'DELETE', null, old);
+            await client.query('commit');
+            res.status(204).end();
+        } catch (e) { await client.query('rollback').catch(() => { }); throw dbErr(e); } finally { client.release(); }
+    }));
+
+    return r;
 }
