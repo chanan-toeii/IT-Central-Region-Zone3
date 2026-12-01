@@ -188,15 +188,15 @@ function RoundRequests({ rows }) {
       </div>
       <div className="scroll tall rq">
         <table>
-          <thead><tr><th>อปท.</th><th className="num">ขอใช้ (อัตรา)</th><th className="num">นับเพิ่ม</th><th className="num">เลือกแล้ว</th></tr></thead>
+          <thead><tr><th>อปท.</th><th className="num">ขอใช้ (อัตรา)</th><th className="num">เลือกแล้ว</th></tr></thead>
           <tbody>
             {groups.map((g) => (
               <Fragment key={g.head.exam_round_id}>
-                <tr className="gh"><td colSpan={4}><b>{label(g.head)}</b>{g.head.batch_name && <span> · {g.head.batch_name}</span>}</td></tr>
-                {g.items.map((r) => <tr key={`${r.exam_round_id}-${r.local_gov_name}`}><td>{r.local_gov_name}</td><td className="num">{nf.format(r.requested_count)}</td><td className="num">{r.carried > 0 ? <span title="ซ้ำกับอัตราที่ค้างจากรอบก่อน ไม่นับเพิ่ม">{nf.format(r.fresh)} <small>(ค้างจากรอบก่อน {nf.format(r.carried)})</small></span> : nf.format(r.fresh)}</td><td className="num">{nf.format(r.picked_count)}</td></tr>)}
+                <tr className="gh"><td colSpan={3}><b>{label(g.head)}</b>{g.head.batch_name && <span> · {g.head.batch_name}</span>}</td></tr>
+                {g.items.map((r) => <tr key={`${r.exam_round_id}-${r.local_gov_name}`}><td>{r.local_gov_name}</td><td className="num">{nf.format(r.requested_count)}</td><td className="num">{nf.format(r.picked_count)}</td></tr>)}
               </Fragment>
             ))}
-            {!list.length && <tr><td colSpan={4} className="empty">ยังไม่มีข้อมูล</td></tr>}
+            {!list.length && <tr><td colSpan={3} className="empty">ยังไม่มีข้อมูล</td></tr>}
           </tbody>
         </table>
       </div>
